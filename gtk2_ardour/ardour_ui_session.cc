@@ -613,6 +613,16 @@ ARDOUR_UI::load_session_stage_two (const std::string& path, const std::string& s
 		flush_pending (10);
 	}
 
+	if (_session) {
+		/* Audio Units announce the parameters that were restored along with
+		 * their state as changed (AUPlugin::set_state), which marks the
+		 * session as modified. At startup these notifications are delivered
+		 * while the splash screen runs the event loop, before the call to
+		 * set_clean() above. When another session was open they only arrive
+		 * now, and the session that was just loaded would ask to be saved.
+		 */
+		_session->set_clean ();
+	}
 
 	retval = 0;
 
