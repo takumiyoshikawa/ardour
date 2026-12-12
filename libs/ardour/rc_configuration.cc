@@ -168,6 +168,14 @@ RCConfiguration::load_state ()
 int
 RCConfiguration::save_state()
 {
+	/* Tools that run next to the application (e.g. a headless render) share
+	 * its configuration file, and would save their own view of it: surfaces
+	 * that they did not, or could not, start are written as inactive.
+	 */
+	if (g_getenv ("ARDOUR_READONLY_CONFIG")) {
+		return 0;
+	}
+
 	const std::string rcfile = Glib::build_filename (user_config_directory(), user_config_file_name);
 	const std::string tmp = rcfile + temp_suffix;
 

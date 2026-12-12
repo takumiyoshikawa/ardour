@@ -160,9 +160,14 @@ ControlProtocolManager::set_session (Session* s)
 		return;
 	}
 
-	for (auto const& p : _control_protocol_info) {
-		if (p->requested) {
-			(void)activate (*p, p->config);
+	/* A second instance must not compete for the devices and network ports
+	 * of the surfaces that the user has enabled.
+	 */
+	if (!g_getenv ("ARDOUR_NO_CONTROL_SURFACES")) {
+		for (auto const& p : _control_protocol_info) {
+			if (p->requested) {
+				(void)activate (*p, p->config);
+			}
 		}
 	}
 
