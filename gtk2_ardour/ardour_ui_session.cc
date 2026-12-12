@@ -56,6 +56,8 @@
 #include "ardour/plugin_manager.h"
 #include "ardour/profile.h"
 #include "ardour/session.h"
+
+#include "control_protocol/control_protocol.h"
 #include "ardour/session_utils.h"
 #include "ardour/session_state_utils.h"
 #include "ardour/session_directory.h"
@@ -332,8 +334,39 @@ ARDOUR_UI::close_session()
 /** @param snap_name Snapshot name (without .ardour suffix).
  *  @return -2 if the load failed because we are not connected to the AudioEngine.
  */
+void
+ARDOUR_UI::open_session_request (std::string path, std::string snap_name, bool discard_changes)
+{
+	/* Requested by a control surface (ControlProtocol::OpenSession). The
+	 * surface is torn down when the current session is closed: give it a
+	 * moment to send its reply before we do that.
+	 */
+	Glib::signal_timeout ().connect (sigc::bind (sigc::mem_fun (*this, &ARDOUR_UI::open_session_now), path, snap_name, discard_changes), 250);
+}
+
+bool
+ARDOUR_UI::open_session_now (std::string path, std::string snap_name, bool discard_changes)
+{
+	if (session_load_in_progress) {
+		/* the request arrived while the previous one is still being worked on */
+		return true; /* call again */
+	}
+	if (_session && _session->dirty () && !discard_changes) {
+		/* Changed since the surface looked at it. Nobody may be there to
+		 * answer a dialog: keep the session, and do not ask.
+		 */
+		return false;
+	}
+	_session_is_new = false;
+	/* force: no questions about unsaved changes (settled above), nor about
+	 * deleting an unnamed session (it is kept).
+	 */
+	load_session (path, snap_name, std::string (), true);
+	return false; /* do not call again */
+}
+
 int
-ARDOUR_UI::load_session (const std::string& path, const std::string& snap_name, std::string mix_template)
+ARDOUR_UI::load_session (const std::string& path, const std::string& snap_name, std::string mix_template, bool force_unload)
 {
 	/* load_session calls flush_pending() which allows
 	 * GUI interaction and potentially loading another session
@@ -353,7 +386,7 @@ ARDOUR_UI::load_session (const std::string& path, const std::string& snap_name, 
 	if (_session) {
 		had_session = true;
 
-		unload_status = unload_session ();
+		unload_status = unload_session (false, force_unload);
 
 		if (unload_status != 0) {
 			hide_splash ();
@@ -407,6 +440,12 @@ int
 ARDOUR_UI::load_session_stage_two (const std::string& path, const std::string& snap_name, std::string mix_template)
 {
 	PBD::Unwinder uw (_loading_session, true);
+
+	/* tell control surfaces, which are started while the session is created */
+	struct SetupInProgress {
+		SetupInProgress () { ARDOUR::ControlProtocol::SessionSetupInProgress = true; }
+		~SetupInProgress () { ARDOUR::ControlProtocol::SessionSetupInProgress = false; }
+	} setup_in_progress;
 
 	Session *new_session;
 	int retval = -1;

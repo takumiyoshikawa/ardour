@@ -42,6 +42,8 @@ The server applies port changes immediately after committing the setting.
 ## Session
 - `session/get_info`
 - `session/save`
+- `session/open`
+- `session/quit`
 - `session/undo`
 - `session/redo`
 - `session/rename`

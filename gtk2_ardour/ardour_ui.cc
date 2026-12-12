@@ -83,6 +83,8 @@
 #include "widgets/prompter.h"
 #include "widgets/tooltips.h"
 
+#include "control_protocol/control_protocol.h"
+
 #include "ardour/ardour.h"
 #include "ardour/audio_backend.h"
 #include "ardour/audio_track.h"
@@ -283,6 +285,7 @@ libxml_structured_error_func (void* /* parsing_context*/,
 ARDOUR_UI::ARDOUR_UI (int *argcp, char **argvp[], const char* localedir)
 	: Gtkmm2ext::UI (PROGRAM_NAME, X_("gui"), argcp, argvp)
 	, session_load_in_progress (false)
+	, _finish_without_asking (false)
 	, gui_object_state (new GUIObjectState)
 	, primary_clock   (new MainClock (X_("primary"),   X_("transport"), MainClock::PrimaryClock))
 	, secondary_clock (new MainClock (X_("secondary"), X_("secondary"), MainClock::SecondaryClock))
@@ -423,6 +426,10 @@ ARDOUR_UI::ARDOUR_UI (int *argcp, char **argvp[], const char* localedir)
 	ARDOUR::DiskReader::Underrun.connect (forever_connections, MISSING_INVALIDATOR, std::bind (&ARDOUR_UI::disk_underrun_handler, this), gui_context());
 
 	ARDOUR::Session::VersionMismatch.connect (forever_connections, MISSING_INVALIDATOR, std::bind (&ARDOUR_UI::session_format_mismatch, this, _1, _2), gui_context());
+
+	/* a control surface (e.g. the MCP server) asks to switch to another session, or to quit */
+	ARDOUR::ControlProtocol::OpenSession.connect (forever_connections, MISSING_INVALIDATOR, std::bind (&ARDOUR_UI::open_session_request, this, _1, _2, _3), gui_context());
+	ARDOUR::ControlProtocol::QuitApplication.connect (forever_connections, MISSING_INVALIDATOR, std::bind (&ARDOUR_UI::quit_request, this, _1), gui_context());
 
 #ifdef PLATFORM_WINDOWS
 	PBD::MMCSS::MMCSSError.connect (forever_connections, MISSING_INVALIDATOR, std::bind (&ARDOUR_UI::mmcss_error_handler, this), gui_context());
@@ -1002,6 +1009,31 @@ ARDOUR_UI::idle_finish ()
 }
 
 void
+ARDOUR_UI::quit_request (bool discard_changes)
+{
+	/* Requested by a control surface (ControlProtocol::QuitApplication):
+	 * give it a moment to send its reply before it is torn down.
+	 */
+	Glib::signal_timeout ().connect (sigc::bind (sigc::mem_fun (*this, &ARDOUR_UI::quit_now), discard_changes), 250);
+}
+
+bool
+ARDOUR_UI::quit_now (bool discard_changes)
+{
+	if (session_load_in_progress) {
+		return true; /* call again */
+	}
+	if (_session && _session->dirty () && !discard_changes) {
+		/* changed since the surface looked at it: do not quit, and do not ask */
+		return false;
+	}
+	_finish_without_asking = true;
+	finish ();
+	_finish_without_asking = false; /* in case we are still here */
+	return false; /* do not call again */
+}
+
+void
 ARDOUR_UI::finish()
 {
 	bool delete_unnamed_session = false;
@@ -1011,7 +1043,10 @@ ARDOUR_UI::finish()
 
 		ARDOUR_UI::instance()->video_timeline->sync_session_state();
 
-		if (_session->dirty() || unnamed) {
+		/* When a control surface asked to quit (quit_now), the question of
+		 * unsaved changes has been settled, and an unnamed session is kept.
+		 */
+		if (!_finish_without_asking && (_session->dirty() || unnamed)) {
 			vector<string> actions;
 			actions.push_back (_("Don't quit"));
 

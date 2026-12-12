@@ -22,6 +22,7 @@
 #ifndef ardour_control_protocols_h
 #define ardour_control_protocols_h
 
+#include <atomic>
 #include <list>
 #include <memory>
 #include <string>
@@ -92,6 +93,33 @@ public:
 	static PBD::Signal<void()> StepTracksDown;
 	static PBD::Signal<void()> StepTracksUp;
 	static PBD::Signal<void(std::weak_ptr<ARDOUR::PluginInsert> )> PluginSelected;
+
+	/** Ask the application to close the current session and open another
+	 * one: session folder, snapshot (state file) name, and whether unsaved
+	 * changes of the current session may be discarded.
+	 *
+	 * Nobody may be there to answer a dialog: the application does not ask
+	 * questions. If the current session has unsaved changes that may not
+	 * be discarded, nothing happens. The surface should save the session
+	 * first, or check Session::dirty() and tell its client.
+	 *
+	 * Only a GUI can do this. empty() tells if anybody is listening.
+	 */
+	static PBD::Signal<void(std::string, std::string, bool)> OpenSession;
+
+	/** Ask the application to quit. The argument says whether unsaved
+	 * changes of the session may be discarded. As for OpenSession, the
+	 * application does not ask questions.
+	 */
+	static PBD::Signal<void(bool)> QuitApplication;
+
+	/** Set by the application while it is still setting up its side of a
+	 * session that is being loaded. Surfaces are started early and can
+	 * reach the session already, but the application declares the session
+	 * unmodified when it is done: a change made before that would not count
+	 * as an unsaved change.
+	 */
+	static std::atomic<bool> SessionSetupInProgress;
 
 	void add_stripable_to_selection (std::shared_ptr<ARDOUR::Stripable>);
 	void set_stripable_selection (std::shared_ptr<ARDOUR::Stripable>);

@@ -18,7 +18,7 @@ R"mcp(
     {
       "name": "session_get_info",
       "title": "Session Info",
-      "description": "Return basic session and transport info.",
+      "description": "Return basic session and transport info: session and snapshot name, session folder, whether there are unsaved changes (dirty), whether Ardour is still loading the session (loading; every other tool is refused until it is false), sample rate, tempo and transport state.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -37,6 +37,40 @@ R"mcp(
           },
           "switchToSnapshot": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_open",
+      "title": "Open Session",
+      "description": "Close the current session and open another one in the same Ardour window. path is the absolute path of a session folder, or of an .ardour state file inside one. Ardour never asks in its window: ifUnsaved says what happens when the current session has unsaved changes (see dirty in session_get_info): fail (default; the call is refused and nothing changes), save, or discard. A session whose sample rate differs from the running audio engine's is refused (Ardour would stop the engine and wait for the user). The call returns before the switch happens and this server goes away while the new session loads: wait until session_get_info answers again and its loading is false.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "ifUnsaved": {
+            "type": "string",
+            "enum": ["fail", "save", "discard"]
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session_quit",
+      "title": "Quit Ardour",
+      "description": "Close the session and quit Ardour, without any question in its window. ifUnsaved says what happens when the session has unsaved changes: fail (default; the call is refused and Ardour keeps running), save, or discard. An unnamed (scratch) session is kept on disk. The call returns before Ardour quits; this server is gone once it has.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifUnsaved": {
+            "type": "string",
+            "enum": ["fail", "save", "discard"]
           }
         },
         "additionalProperties": false

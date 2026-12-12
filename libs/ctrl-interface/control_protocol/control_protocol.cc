@@ -46,6 +46,9 @@ using namespace std;
 using namespace PBD;
 
 PBD::Signal<void()>       ControlProtocol::ZoomToSession;
+PBD::Signal<void(std::string, std::string, bool)> ControlProtocol::OpenSession;
+PBD::Signal<void(bool)> ControlProtocol::QuitApplication;
+std::atomic<bool>       ControlProtocol::SessionSetupInProgress (false);
 PBD::Signal<void()>       ControlProtocol::ZoomOut;
 PBD::Signal<void()>       ControlProtocol::ZoomIn;
 PBD::Signal<void()>       ControlProtocol::Enter;

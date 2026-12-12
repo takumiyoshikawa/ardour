@@ -47,8 +47,16 @@
 #include "pbd/stateful_diff_command.h"
 #include "pbd/xml++.h"
 
+#include <glibmm/fileutils.h>
+#include <glibmm/miscutils.h>
+#include <glibmm/stringutils.h>
+
+#include "control_protocol/control_protocol.h"
+
 #include "ardour/amp.h"
+#include "ardour/filename_extensions.h"
 #include "ardour/audio_track.h"
+#include "ardour/audioengine.h"
 #include "ardour/audioregion.h"
 #include "ardour/dB.h"
 #include "ardour/internal_send.h"
@@ -458,6 +466,10 @@ session_info_json (ARDOUR::Session& session)
 {
 	std::ostringstream ss;
 	ss << "{\"sessionName\":\"" << json_escape (session.name ()) << "\""
+	   << ",\"snapshotName\":\"" << json_escape (session.snap_name ()) << "\""
+	   << ",\"path\":\"" << json_escape (session.path ()) << "\""
+	   << ",\"dirty\":" << (session.dirty () ? "true" : "false")
+	   << ",\"loading\":" << (ARDOUR::ControlProtocol::SessionSetupInProgress ? "true" : "false")
 	   << ",\"sampleRate\":" << session.nominal_sample_rate ()
 	   << ",\"tempoBpm\":" << transport_tempo_bpm (session)
 	   << ",\"transport\":" << transport_state_json (session)
@@ -4208,9 +4220,165 @@ handle_session_recall_mixer_scene_tool (ARDOUR::Session& session, const pt::ptre
 	    std::string ("{\"content\":[{\"type\":\"text\",\"text\":\"Mixer scene recalled\"}],\"structuredContent\":") + structured.str () + "}");
 }
 
+static std::string
+handle_session_open_tool (ARDOUR::Session& session, const pt::ptree& root, const std::string& id)
+{
+	const std::string path       = root.get<std::string> ("params.arguments.path", "");
+	const std::string if_unsaved = root.get<std::string> ("params.arguments.ifUnsaved", "fail");
+
+	if (path.empty () || !Glib::path_is_absolute (path)) {
+		return jsonrpc_error (id, -32602, "Invalid path (expected the absolute path of a session folder or .ardour file)");
+	}
+	if (if_unsaved != "fail" && if_unsaved != "save" && if_unsaved != "discard") {
+		return jsonrpc_error (id, -32602, "Invalid ifUnsaved (expected fail, save or discard)");
+	}
+	if (ARDOUR::ControlProtocol::OpenSession.empty ()) {
+		/* e.g. a headless host: closing the session would end this server for good */
+		return jsonrpc_error (id, -32000, "This application cannot switch sessions on request");
+	}
+
+	/* accept a session folder, or a state file inside one */
+	std::string dir;
+	std::string snap_name;
+
+	if (Glib::file_test (path, Glib::FILE_TEST_IS_DIR)) {
+		dir = path;
+		while (dir.size () > 1 && dir[dir.size () - 1] == G_DIR_SEPARATOR) {
+			dir.erase (dir.size () - 1);
+		}
+		snap_name = Glib::path_get_basename (dir);
+		if (!Glib::file_test (Glib::build_filename (dir, snap_name + ARDOUR::statefile_suffix), Glib::FILE_TEST_IS_REGULAR)) {
+			/* the folder is not named after the session: use its only state file */
+			std::vector<std::string> states;
+			try {
+				Glib::Dir entries (dir);
+				for (Glib::DirIterator i = entries.begin (); i != entries.end (); ++i) {
+					if (Glib::str_has_suffix (*i, ARDOUR::statefile_suffix)) {
+						states.push_back (*i);
+					}
+				}
+			} catch (...) {
+			}
+			if (states.size () != 1) {
+				return jsonrpc_error (id, -32602, "Folder does not hold exactly one session state file (pass the .ardour file instead)");
+			}
+			snap_name = PBD::basename_nosuffix (states.front ());
+		}
+	} else if (Glib::file_test (path, Glib::FILE_TEST_IS_REGULAR) && Glib::str_has_suffix (path, ARDOUR::statefile_suffix)) {
+		dir       = Glib::path_get_dirname (path);
+		snap_name = PBD::basename_nosuffix (path);
+	} else {
+		return jsonrpc_error (id, -32602, "Session not found (expected a session folder or .ardour file)");
+	}
+
+	/* Check what can be checked while the current session is still open:
+	 * once it is closed, nobody can tell the client that loading failed.
+	 */
+	{
+		float                sample_rate;
+		ARDOUR::SampleFormat sample_format;
+		std::string          program_version;
+		const std::string    statefile = Glib::build_filename (dir, snap_name + ARDOUR::statefile_suffix);
+		const int            rc        = ARDOUR::Session::get_info_from_path (statefile, sample_rate, sample_format, program_version);
+		if (rc == -3) {
+			return jsonrpc_error (id, -32602, "Session was saved by a newer version of the application");
+		} else if (rc != 0) {
+			return jsonrpc_error (id, -32602, "Session state file cannot be read");
+		}
+
+		/* For a session with another sample rate the application stops the
+		 * audio engine, and waits for the user to restart it in the
+		 * Audio/MIDI setup dialog.
+		 */
+		const int64_t engine_rate = (int64_t) ARDOUR::AudioEngine::instance ()->sample_rate ();
+		if (sample_rate > 0 && engine_rate > 0 && (int64_t) sample_rate != engine_rate) {
+			std::ostringstream msg;
+			msg << "Session uses a sample rate of " << (int64_t) sample_rate << " Hz, the audio engine runs at " << engine_rate
+			    << " Hz (open the session in the application's window to restart the engine)";
+			return jsonrpc_error (id, -32000, msg.str ());
+		}
+	}
+
+	const std::string closing = session.name ();
+
+	/* There may be nobody to answer a dialog: the client decides here what
+	 * happens to unsaved changes, and the GUI does not ask.
+	 */
+	if (session.dirty ()) {
+		if (if_unsaved == "fail") {
+			return jsonrpc_error (id, -32000, "The current session has unsaved changes (pass ifUnsaved: save or discard)");
+		}
+		if (if_unsaved == "save" && session.save_state ("") != 0) {
+			return jsonrpc_error (id, -32000, "Failed to save the current session");
+		}
+	}
+
+	/* The GUI closes the current session (and with it this server) shortly
+	 * after we return, then loads the requested one.
+	 */
+	ARDOUR::ControlProtocol::OpenSession (dir, snap_name, if_unsaved == "discard"); /* EMIT SIGNAL */
+
+	std::ostringstream structured;
+	structured << "{\"requested\":true"
+	           << ",\"path\":\"" << json_escape (dir) << "\""
+	           << ",\"snapshot\":\"" << json_escape (snap_name) << "\""
+	           << ",\"ifUnsaved\":\"" << json_escape (if_unsaved) << "\""
+	           << ",\"closing\":\"" << json_escape (closing) << "\""
+	           << "}";
+
+	return jsonrpc_result (
+	    id,
+	    std::string ("{\"content\":[{\"type\":\"text\",\"text\":\"Session switch requested\"}],\"structuredContent\":") + structured.str () + "}");
+}
+
+static std::string
+handle_session_quit_tool (ARDOUR::Session& session, const pt::ptree& root, const std::string& id)
+{
+	const std::string if_unsaved = root.get<std::string> ("params.arguments.ifUnsaved", "fail");
+
+	if (if_unsaved != "fail" && if_unsaved != "save" && if_unsaved != "discard") {
+		return jsonrpc_error (id, -32602, "Invalid ifUnsaved (expected fail, save or discard)");
+	}
+	if (ARDOUR::ControlProtocol::QuitApplication.empty ()) {
+		return jsonrpc_error (id, -32000, "This application cannot quit on request");
+	}
+
+	const std::string closing = session.name ();
+
+	if (session.dirty ()) {
+		if (if_unsaved == "fail") {
+			return jsonrpc_error (id, -32000, "The session has unsaved changes (pass ifUnsaved: save or discard)");
+		}
+		if (if_unsaved == "save" && session.save_state ("") != 0) {
+			return jsonrpc_error (id, -32000, "Failed to save the session");
+		}
+	}
+
+	/* the GUI quits shortly after we return, without asking questions */
+	ARDOUR::ControlProtocol::QuitApplication (if_unsaved == "discard"); /* EMIT SIGNAL */
+
+	std::ostringstream structured;
+	structured << "{\"requested\":true"
+	           << ",\"ifUnsaved\":\"" << json_escape (if_unsaved) << "\""
+	           << ",\"closing\":\"" << json_escape (closing) << "\""
+	           << "}";
+
+	return jsonrpc_result (
+	    id,
+	    std::string ("{\"content\":[{\"type\":\"text\",\"text\":\"Quit requested\"}],\"structuredContent\":") + structured.str () + "}");
+}
+
 static bool
 dispatch_session_tool_call (ARDOUR::Session& session, const std::string& tool_name, const pt::ptree& root, const std::string& id, std::string& response)
 {
+	if (tool_name == "session/open") {
+		response = handle_session_open_tool (session, root, id);
+		return true;
+	}
+	if (tool_name == "session/quit") {
+		response = handle_session_quit_tool (session, root, id);
+		return true;
+	}
 	if (tool_name == "session/get_info") {
 		response = handle_session_get_info_tool (session, id);
 		return true;
@@ -8073,6 +8241,14 @@ MCPHttpServer::dispatch_jsonrpc (const std::string& payload) const
 			return jsonrpc_result (
 			    id,
 			    std::string ("{\"content\":[{\"type\":\"text\",\"text\":\"") + json_escape (text) + "\"}]}");
+		}
+
+		if (ARDOUR::ControlProtocol::SessionSetupInProgress && tool_name != "session/get_info") {
+			/* The application is not done loading the session. It will mark
+			 * the session as unmodified when it is: a change made now would
+			 * not count as an unsaved change (and could be lost unnoticed).
+			 */
+			return jsonrpc_error (id, -32000, "The session is still being loaded (wait until loading is false in session_get_info)");
 		}
 
 		std::string track_tool_response;

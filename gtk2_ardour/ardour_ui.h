@@ -215,7 +215,11 @@ public:
 	void load_from_application_api (const std::string& path);
 	void finish();
 
-	int load_session (const std::string& path, const std::string& snapshot, std::string mix_template = std::string());
+	int load_session (const std::string& path, const std::string& snapshot, std::string mix_template = std::string(), bool force_unload = false);
+	void open_session_request (std::string path, std::string snapshot, bool discard_changes);
+	bool open_session_now (std::string path, std::string snapshot, bool discard_changes);
+	void quit_request (bool discard_changes);
+	bool quit_now (bool discard_changes);
 	bool session_load_in_progress;
 	int build_session (std::string const& path, std::string const& snapshot, std::string const& session_template, ARDOUR::BusProfile const&, bool from_startup_fsm, bool unnamed, Temporal::TimeDomain domain);
 	int build_session_stage_two (std::string const& path, std::string const& snapshot, std::string const& session_template, ARDOUR::BusProfile const&, bool unnamed, Temporal::TimeDomain domain, ARDOUR::samplecnt_t samplerate = 0);
@@ -804,6 +808,7 @@ private:
 
 	/* these are used only in response to a platform-specific "ShouldQuit" signal */
 	bool idle_finish ();
+	bool _finish_without_asking;
 	void queue_finish ();
 	void fontconfig_dialog ();
 
