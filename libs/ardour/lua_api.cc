@@ -32,6 +32,10 @@
 #include "ardour/lua_api.h"
 #include "ardour/luaproc.h"
 #include "ardour/luascripting.h"
+#include "ardour/midi_region.h"
+#include "ardour/midi_source.h"
+#include "ardour/midi_track.h"
+#include "ardour/playlist.h"
 #include "ardour/plugin.h"
 #include "ardour/plugin_insert.h"
 #include "ardour/plugin_manager.h"
@@ -40,6 +44,10 @@
 #include "ardour/simple_export.h"
 #include "ardour/source_factory.h"
 #include "ardour/uri_map.h"
+
+#ifdef AUDIOUNIT_SUPPORT
+#include "ardour/audio_unit.h"
+#endif
 
 #include "LuaBridge/LuaBridge.h"
 
@@ -1182,6 +1190,76 @@ LuaAPI::patch_change_list (std::shared_ptr<MidiModel> mm)
 		patch_change_ptr_list.push_back (i);
 	}
 	return patch_change_ptr_list;
+}
+
+std::shared_ptr<Evoral::PatchChange<Temporal::Beats> >
+LuaAPI::new_patch_change (uint8_t chan, Temporal::Beats time, uint8_t program, int bank)
+{
+	return std::shared_ptr<Evoral::PatchChange<Temporal::Beats> > (new Evoral::PatchChange<Temporal::Beats> (time, chan, program, bank));
+}
+
+std::shared_ptr<MidiRegion>
+LuaAPI::new_midi_region (Session* s, std::shared_ptr<Track> track, Temporal::timepos_t const& position, Temporal::timecnt_t const& length)
+{
+	std::shared_ptr<MidiTrack> mt = std::dynamic_pointer_cast<MidiTrack> (track);
+
+	if (!s || !mt || !length.is_positive ()) {
+		return std::shared_ptr<MidiRegion> ();
+	}
+
+	std::shared_ptr<Source> src;
+
+	try {
+		src = s->create_midi_source_by_stealing_name (mt);
+	} catch (...) {
+	}
+
+	if (!src) {
+		return std::shared_ptr<MidiRegion> ();
+	}
+
+	std::shared_ptr<Region> region;
+
+	/* Same as MidiTimeAxisView::add_region(): first the whole-file region
+	 * that shows up in the source list (it is not used in any playlist)...
+	 */
+	{
+		const Temporal::timecnt_t start (Temporal::BeatTime); /* zero beats */
+		PropertyList plist;
+
+		plist.add (ARDOUR::Properties::start, start);
+		plist.add (ARDOUR::Properties::length, length);
+		plist.add (ARDOUR::Properties::automatic, true);
+		plist.add (ARDOUR::Properties::whole_file, true);
+		plist.add (ARDOUR::Properties::name, PBD::basename_nosuffix (src->name ()));
+		plist.add (ARDOUR::Properties::opaque, s->config.get_draw_opaque_midi_regions ());
+
+		region = RegionFactory::create (src, plist);
+	}
+
+	/* ...then the region that is actually placed on the playlist */
+	{
+		PropertyList plist;
+		plist.add (ARDOUR::Properties::name, region->name ());
+		region = RegionFactory::create (region, plist);
+	}
+
+	region->set_position (position);
+	mt->playlist ()->add_region (region, position, 1.0, false);
+
+	return std::dynamic_pointer_cast<MidiRegion> (region);
+}
+
+bool
+LuaAPI::load_audiounit_preset_file (std::shared_ptr<Plugin> plugin, std::string const& path)
+{
+#ifdef AUDIOUNIT_SUPPORT
+	std::shared_ptr<AUPlugin> au = std::dynamic_pointer_cast<AUPlugin> (plugin);
+	if (au) {
+		return au->load_preset_file (path);
+	}
+#endif
+	return false;
 }
 
 /* ****************************************************************************/

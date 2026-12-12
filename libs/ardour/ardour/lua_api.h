@@ -27,6 +27,7 @@
 #include <vamp-hostsdk/Plugin.h>
 
 #include "evoral/Note.h"
+#include "evoral/PatchChange.h"
 
 #include "ardour/libardour_visibility.h"
 
@@ -434,6 +435,41 @@ namespace ARDOUR { namespace LuaAPI {
 
 	std::list<std::shared_ptr< Evoral::PatchChange<Temporal::Beats> > >
 		patch_change_list (std::shared_ptr<ARDOUR::MidiModel>);
+
+	/** Create a patch-change (bank/program) event that can be added to a
+	 * MIDI region's model with a PatchChangeDiffCommand.
+	 *
+	 * @param chan MIDI channel (0..15)
+	 * @param time position, relative to the start of the region's source
+	 * @param program program number (0..127)
+	 * @param bank bank number (0..16383)
+	 */
+	std::shared_ptr<Evoral::PatchChange<Temporal::Beats> >
+		new_patch_change (uint8_t chan, Temporal::Beats time, uint8_t program, int bank);
+
+	/** Create a new, empty MIDI region on a MIDI track's current playlist.
+	 *
+	 * This does what drawing a region with the pencil tool does in the editor,
+	 * for scripts that run where there is no editor (e.g. luasession).
+	 * Notes are then added via the region's MidiModel.
+	 *
+	 * @param s Session Handle
+	 * @param track a MIDI track
+	 * @param position where the region starts
+	 * @param length length of the region (use musical time to follow the tempo-map)
+	 * @returns the new region, or nil on failure
+	 */
+	std::shared_ptr<ARDOUR::MidiRegion>
+		new_midi_region (Session* s, std::shared_ptr<ARDOUR::Track> track, Temporal::timepos_t const& position, Temporal::timecnt_t const& length);
+
+	/** Load the complete state of an AudioUnit from an .aupreset
+	 * (property list) file at an arbitrary location.
+	 *
+	 * @param plugin an AudioUnit plugin instance
+	 * @param path absolute path of the .aupreset file
+	 * @returns true on success, false if the plugin is not an AudioUnit or the file cannot be applied
+	 */
+	bool load_audiounit_preset_file (std::shared_ptr<ARDOUR::Plugin> plugin, std::string const& path);
 
 
 } } /* namespace */
