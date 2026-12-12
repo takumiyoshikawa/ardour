@@ -42,6 +42,10 @@
 #include "LuaBridge/LuaBridge.h"
 #include "lua/luastate.h"
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 using namespace std;
 using namespace ARDOUR;
 using namespace PBD;
@@ -138,6 +142,20 @@ private:
 
 static MyEventLoop* event_loop = NULL;
 
+/* There is no GUI toolkit servicing the main thread's run loop here, but many
+ * AudioUnits (anything built with JUCE, for one) do their housekeeping on it,
+ * and may wait for it while rendering offline. Service it whenever libardour
+ * says the UI thread is idle (e.g. while an export is running), and while a
+ * script sleeps.
+ */
+static void
+service_main_runloop ()
+{
+#ifdef __APPLE__
+	while (CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0, true) == kCFRunLoopRunHandledSource) {}
+#endif
+}
+
 /* ****************************************************************************/
 /* internal helper fn and callbacks */
 
@@ -155,6 +173,9 @@ init ()
 	event_loop = new MyEventLoop ("lua");
 	EventLoop::set_event_loop_for_thread (event_loop);
 	SessionEvent::create_per_thread_pool ("lua", 4096);
+
+	static PBD::ScopedConnection idle_connection;
+	ARDOUR::GUIIdle.connect_same_thread (idle_connection, &service_main_runloop);
 
 	static LuaReceiver lua_receiver;
 
@@ -381,9 +402,17 @@ close_session_lua (lua_State* L)
 static void
 delay (float d)
 {
+#ifdef __APPLE__
+	const gint64 until = g_get_monotonic_time () + (gint64) (d * 1000000);
+	while (g_get_monotonic_time () < until) {
+		service_main_runloop ();
+		Glib::usleep (5000);
+	}
+#else
 	if (d > 0) {
 		Glib::usleep (d * 1000000);
 	}
+#endif
 }
 
 static int
