@@ -83,6 +83,49 @@ using namespace PBD;
 
 static DisplayMonitor* display_monitor = 0;
 
+/* When the application is launched to open a session (double click on a
+ * session file, "open -a"), macOS sends an "open documents" event. It is
+ * dispatched before ARDOUR_UI::starting() runs, i.e. before
+ * Gtkmm2ext::Application installs its NSApplication delegate, so nobody
+ * handles it and the session dialog comes up. Catch that event and treat
+ * the session as if it was named on the command line. Events that arrive
+ * once the application has finished launching reach the delegate as before.
+ */
+@interface EarlyOpenDocumentHandler : NSObject
+- (void) openDocuments: (NSAppleEventDescriptor*) event withReplyEvent: (NSAppleEventDescriptor*) reply;
+@end
+
+@implementation EarlyOpenDocumentHandler
+
+- (void) openDocuments: (NSAppleEventDescriptor*) event withReplyEvent: (NSAppleEventDescriptor*) reply
+{
+	NSAppleEventDescriptor* files = [event paramDescriptorForKeyword: keyDirectObject];
+	const NSInteger n = [files numberOfItems];
+
+	for (NSInteger i = 1; i <= (n > 0 ? n : 1); ++i) {
+		NSAppleEventDescriptor* file = (n > 0) ? [files descriptorAtIndex: i] : files;
+		NSURL* url = [[file coerceToDescriptorType: typeFileURL] fileURLValue];
+		if (!url || ![url path]) {
+			continue;
+		}
+		if (ARDOUR_COMMAND_LINE::session_name.empty ()) {
+			ARDOUR_COMMAND_LINE::session_name = [[url path] UTF8String];
+		}
+		break;
+	}
+}
+
+@end
+
+void
+catch_open_document_event ()
+{
+	[[NSAppleEventManager sharedAppleEventManager] setEventHandler: [EarlyOpenDocumentHandler new]
+	                                                   andSelector: @selector (openDocuments:withReplyEvent:)
+	                                                 forEventClass: kCoreEventClass
+	                                                    andEventID: kAEOpenDocuments];
+}
+
 void
 set_language_preference ()
 {

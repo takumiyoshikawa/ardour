@@ -52,6 +52,7 @@ using namespace std;
 
 extern void set_language_preference (); // cocoacarbon.mm
 extern void no_app_nap (); // cocoacarbon.mm
+extern void catch_open_document_event (); // cocoacarbon.mm
 
 static void
 setup_logging (void)
@@ -105,6 +106,8 @@ fixup_bundle_environment (int argc, char* argv[], string & localedir)
 	if (!g_getenv ("ARDOUR_BUNDLED")) {
 		return;
 	}
+
+	catch_open_document_event ();
 
 	if (g_getenv ("ARDOUR_SELF")) {
 		g_setenv ("ARDOUR_SELF", argv[0], 1);
