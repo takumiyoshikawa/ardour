@@ -1460,6 +1460,19 @@ AUPlugin::connect_and_run (BufferSet& bufs,
 		preset_holdoff -= std::min (nframes, preset_holdoff);
 	}
 
+	/* Announce offline rendering while the engine is freewheeling (export,
+	 * bounce). This is done without re-initializing the unit: plugins that
+	 * synthesize in the background (e.g. Synthesizer V) only block in
+	 * Render() until their audio is ready when the host says it is offline,
+	 * and ignore the flag if it is already set at initialization time.
+	 */
+	const bool freewheeling = _session.engine ().freewheeling ();
+	if (freewheeling != process_offline) {
+		process_offline = freewheeling;
+		UInt32 isOffline = freewheeling ? 1 : 0;
+		unit->SetProperty (/*kAudioUnitProperty_OfflineRender*/ 37, kAudioUnitScope_Global, 0, &isOffline, sizeof (isOffline));
+	}
+
 	if (requires_fixed_size_buffers() && (nframes != _last_nframes)) {
 		unit->GlobalReset();
 		_last_nframes = nframes;
