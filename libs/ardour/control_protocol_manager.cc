@@ -647,14 +647,23 @@ ControlProtocolManager::get_state () const
 			delete (p->state);
 			p->state = new XMLNode (child_state);
 			root->add_child_nocopy (child_state);
-		} else if (p->state) {
-			XMLNode* child_state = new XMLNode (*p->state);
-			child_state->set_property (X_("active"), false);
-			root->add_child_nocopy (*child_state);
 		} else {
-			XMLNode* child_state = new XMLNode (X_("Protocol"));
-			child_state->set_property (X_("name"), p->name);
-			child_state->set_property (X_("active"), false);
+			/* Not running. If it was asked for, it still is: there may be no
+			 * session right now, it may have failed to start (e.g. another
+			 * instance holds its device or network port), or this instance
+			 * runs without surfaces (ARDOUR_NO_CONTROL_SURFACES). Writing it
+			 * as inactive would switch it off for good, and a session saved
+			 * like that would switch it off whenever it is loaded.
+			 */
+			const bool wanted = p->requested && !p->automatic;
+			XMLNode*   child_state;
+			if (p->state) {
+				child_state = new XMLNode (*p->state);
+			} else {
+				child_state = new XMLNode (X_("Protocol"));
+				child_state->set_property (X_("name"), p->name);
+			}
+			child_state->set_property (X_("active"), wanted);
 			root->add_child_nocopy (*child_state);
 		}
 	}
