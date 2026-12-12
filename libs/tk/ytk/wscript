@@ -294,6 +294,9 @@ def build(bld):
 
     if sys.platform == 'darwin':
         obj.source   = libytk_sources +  libytk_quartz_sources
+        # Mach-O has no symbol aliases; recent glib defines G_HAVE_GNUC_VISIBILITY
+        # unconditionally, which would enable the alias-based exports in g[dt]kalias.h
+        obj.defines  += ['DISABLE_VISIBILITY']
         obj.cflags   += ['-xobjective-c']
         obj.uselib   += ' OSX' #  -framework Cocoa -framework CoreFoundation -framework ApplicationServices
     elif bld.env['build_target'] == 'mingw' or bld.env['build_target'] == 'msvc':
