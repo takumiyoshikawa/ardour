@@ -3045,6 +3045,10 @@ MCPHttpServer::start ()
 #endif
 
 	_info.port      = _port;
+	/* There is no authentication, and every request can change (and save)
+	 * the session: only accept connections from this machine.
+	 */
+	_info.iface     = "127.0.0.1";
 	_info.protocols = _protocols;
 	_info.gid       = -1;
 	_info.uid       = -1;
@@ -3162,6 +3166,13 @@ MCPHttpServer::handle_http (struct lws* wsi, ClientContext& ctx)
 		path = uri;
 
 		if (path == "/mcp") {
+			/* A web page can send a cross-origin POST to localhost (without
+			 * being able to read the reply). Browsers always add an Origin
+			 * header to such requests; MCP clients do not send one.
+			 */
+			if (lws_hdr_total_length (wsi, WSI_TOKEN_ORIGIN) > 0) {
+				return send_http_status (wsi, 403);
+			}
 			ctx.mcp_post = true;
 			return 0;
 		}
