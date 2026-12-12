@@ -1520,8 +1520,13 @@ AUPlugin::connect_and_run (BufferSet& bufs,
 				Evoral::Event<samplepos_t> ev (*i);
 				if (ev.is_channel_event () && ev.time() >= offset && ev.time() < offset + nframes) {
 					const uint8_t* b = ev.buffer();
+					/* program-change and channel-pressure messages are only 2 bytes
+					 * long. Do not read (and pass on) whatever follows them in the
+					 * buffer: some AudioUnits abort on data bytes > 127.
+					 */
+					const uint8_t d2 = ev.size () > 2 ? b[2] : 0;
 					DEBUG_TRACE (DEBUG::AudioUnitProcess, string_compose ("%1: MIDI event %2\n", name(), ev));
-					unit->MIDIEvent (b[0], b[1], b[2], ev.time() - offset);
+					unit->MIDIEvent (b[0], b[1], d2, ev.time() - offset);
 				}
 				/* XXX need to handle sysex and other message types */
 			}
