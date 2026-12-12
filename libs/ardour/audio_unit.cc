@@ -2057,6 +2057,38 @@ AUPlugin::load_preset (PresetRecord r)
 	return ret && Plugin::load_preset (r);
 }
 
+/** Apply the state stored in an .aupreset file that lives anywhere on disk
+ * (load_preset() only knows the presets in ~/Library/Audio/Presets).
+ */
+bool
+AUPlugin::load_preset_file (const std::string& path)
+{
+	bool ret = false;
+	CFPropertyListRef propertyList;
+
+	if ((propertyList = load_property_list (path)) != 0) {
+		DEBUG_TRACE (DEBUG::AudioUnitConfig, string_compose ("set preset from file %1\n", path));
+		if (unit->SetAUPreset (propertyList) == noErr) {
+			ret = true;
+
+			/* tell the world */
+
+			AudioUnitParameter changedUnit;
+			changedUnit.mAudioUnit = unit->AU();
+			changedUnit.mParameterID = kAUParameterListener_AnyParameter;
+			AUParameterListenerNotify (NULL, NULL, &changedUnit);
+		}
+		CFRelease (propertyList);
+	}
+
+	if (ret) {
+		preset_holdoff = std::max (_session.get_block_size() * 2.0, _session.sample_rate() * .2);
+		_session.set_dirty ();
+	}
+
+	return ret;
+}
+
 void
 AUPlugin::do_remove_preset (std::string preset_name)
 {

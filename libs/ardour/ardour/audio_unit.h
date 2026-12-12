@@ -101,6 +101,7 @@ class LIBARDOUR_API AUPlugin : public ARDOUR::Plugin
 	int set_state(const XMLNode& node, int);
 
 	bool load_preset (PresetRecord);
+	bool load_preset_file (const std::string& path);
 	std::string current_preset() const;
 
 	bool has_editor () const;
