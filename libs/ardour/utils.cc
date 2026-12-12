@@ -701,6 +701,17 @@ ARDOUR::how_many_dsp_threads ()
 
         int num_cpu = PBD::hardware_concurrency();
         int pu = Config->get_processor_usage ();
+
+        /* Allow to override the number of DSP threads for one process, without
+         * changing (and saving) the user's configuration. Headless renders use
+         * this to process plugins that are not safe to run concurrently.
+         */
+        if (const char* dsp_threads = g_getenv ("ARDOUR_DSP_THREADS")) {
+                const int n = atoi (dsp_threads);
+                if (n > 0) {
+                        return min (num_cpu, n);
+                }
+        }
         uint32_t num_threads = max (num_cpu - 1, 2); // default to number of cpus minus one, or 2, whichever is larger
 
         if (pu < 0) {
