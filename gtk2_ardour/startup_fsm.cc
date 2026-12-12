@@ -609,6 +609,28 @@ StartupFSM::get_session_parameters_from_path (string const & path_, string const
 			session_path = Glib::path_get_dirname (path);
 		} else {
 			session_path = path;
+
+			if (!Glib::file_test (Glib::build_filename (session_path, session_name + ARDOUR::statefile_suffix), Glib::FILE_TEST_EXISTS)) {
+				/* The folder is not named after its session. If it holds
+				 * exactly one state file, that is the session to load
+				 * (instead of failing and showing the session dialog).
+				 */
+				std::vector<std::string> states;
+				try {
+					Glib::Dir entries (session_path);
+					for (Glib::DirIterator i = entries.begin (); i != entries.end (); ++i) {
+						const std::string entry (*i);
+						const std::string suffix (ARDOUR::statefile_suffix);
+						if (entry.size () > suffix.size () && entry.compare (entry.size () - suffix.size (), suffix.size (), suffix) == 0) {
+							states.push_back (entry);
+						}
+					}
+				} catch (...) {
+				}
+				if (states.size () == 1) {
+					session_name = basename_nosuffix (states.front ());
+				}
+			}
 		}
 
 		float sr;
